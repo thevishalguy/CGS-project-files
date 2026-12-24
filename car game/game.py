@@ -1,10 +1,11 @@
 """
 asphalt_mini.py — Straight N-lane 2.5D arcade racer with 5-light start,
-~60s laps, race setup menu, live left-side leaderboard with interval gaps &
-scoring, race completion %, detailed supercar sprites & 30s podium celebration.
+~60s laps, race setup menu, switchable camera views, live left-side
+leaderboard with interval gaps & scoring, race completion %, detailed
+supercar sprites & 30s podium celebration.
 
 Menu Controls:
-  Up / Down    : Select option (Cars / Laps / Aggressiveness)
+  Up / Down    : Select option (Cars / Laps / Aggressiveness / Camera)
   Left / Right : Adjust value
   Enter        : Start Race (begins 5-red-light countdown)
 
@@ -14,6 +15,7 @@ In-Race Controls:
   A / D or Left/Right : Steer (hard-clamped inside outermost lanes)
   Shift / Space       : Drift (hold while turning to slide & charge Nitro)
   E / N / Z           : Nitro Boost (or Adrenaline Mode when bar is 100% full)
+  C / V               : Cycle Camera View (Chase / High Chase / Bumper / Far Chase)
 
 Podium / Results:
   Enter / Space       : Skip remaining podium celebration
@@ -41,6 +43,15 @@ DRAW_DISTANCE = 180
 CAMERA_HEIGHT = 1000
 CAMERA_DEPTH = 0.84
 CAMERA_Z_OFFSET = 550
+
+# Switchable Camera Presets
+CAMERA_VIEWS = {
+    "CHASE":      {"height": 1000, "z_offset": 550,  "depth": 0.84, "fov_mult": 1.00, "show_player": True},
+    "HIGH CHASE": {"height": 1750, "z_offset": 900,  "depth": 0.80, "fov_mult": 0.96, "show_player": True},
+    "BUMPER":     {"height": 460,  "z_offset": 80,   "depth": 1.05, "fov_mult": 1.10, "show_player": False},
+    "FAR CHASE":  {"height": 1250, "z_offset": 1100, "depth": 0.72, "fov_mult": 0.92, "show_player": True},
+}
+CAMERA_ORDER = ("CHASE", "HIGH CHASE", "BUMPER", "FAR CHASE")
 
 # 3,600 segments * 200 = 720,000 units -> ~59s per lap at base speed (12,200 u/s)
 TARGET_LAP_SEGMENTS = 3600
@@ -121,10 +132,10 @@ def draw_poly(surface, color, x1, y1, w1, x2, y2, w2):
     )
 
 
-def project_point(rel_x, rel_y, rel_z, road_width, fov_scale=1.0):
+def project_point(rel_x, rel_y, rel_z, road_width, fov_scale=1.0, cam_depth=CAMERA_DEPTH):
     if rel_z <= 1.0:
         return None
-    scale = (CAMERA_DEPTH * fov_scale) / rel_z
+    scale = (cam_depth * fov_scale) / rel_z
     sx = (WIDTH / 2) + (scale * rel_x * WIDTH / 2)
     sy = (HEIGHT / 2) - (scale * rel_y * HEIGHT / 2)
     sw = scale * road_width * WIDTH / 2
@@ -670,6 +681,7 @@ class GameManager:
         self.num_cars = 4
         self.num_laps = 3
         self.aggro_idx = 1  # MEDIUM
+        self.cam_idx = 0    # CHASE
         self.menu_cursor = 0
 
         self.track = Track(num_lanes=self.num_cars, total_laps=self.num_laps)
@@ -697,6 +709,14 @@ class GameManager:
     @property
     def aggro_key(self) -> str:
         return AGGRO_LEVELS[self.aggro_idx]
+
+    @property
+    def cam_key(self) -> str:
+        return CAMERA_ORDER[self.cam_idx]
+
+    def cycle_camera(self):
+        self.cam_idx = (self.cam_idx + 1) % len(CAMERA_ORDER)
+        self.trigger_banner(f"CAM: {self.cam_key}", 1.1)
 
     def get_race_percent(self, car: Car) -> float:
         total_dist = max(1.0, self.track.total_race_distance)
@@ -748,10 +768,11 @@ class GameManager:
             self.sparks.append(FireworkSpark(fx, fy, math.cos(ang) * spd, math.sin(ang) * spd, color, random.uniform(0.9, 1.4)))
 
     def handle_menu_keydown(self, key):
+        num_options = 4
         if key in (pygame.K_UP, pygame.K_w):
-            self.menu_cursor = (self.menu_cursor - 1) % 3
+            self.menu_cursor = (self.menu_cursor - 1) % num_options
         elif key in (pygame.K_DOWN, pygame.K_s):
-            self.menu_cursor = (self.menu_cursor + 1) % 3
+            self.menu_cursor = (self.menu_cursor + 1) % num_options
         elif key in (pygame.K_LEFT, pygame.K_a):
             if self.menu_cursor == 0:
                 self.num_cars = max(2, self.num_cars - 1)
@@ -759,6 +780,8 @@ class GameManager:
                 self.num_laps = max(1, self.num_laps - 1)
             elif self.menu_cursor == 2:
                 self.aggro_idx = (self.aggro_idx - 1) % len(AGGRO_LEVELS)
+            elif self.menu_cursor == 3:
+                self.cam_idx = (self.cam_idx - 1) % len(CAMERA_ORDER)
         elif key in (pygame.K_RIGHT, pygame.K_d):
             if self.menu_cursor == 0:
                 self.num_cars = min(8, self.num_cars + 1)
@@ -766,6 +789,8 @@ class GameManager:
                 self.num_laps = min(10, self.num_laps + 1)
             elif self.menu_cursor == 2:
                 self.aggro_idx = (self.aggro_idx + 1) % len(AGGRO_LEVELS)
+            elif self.menu_cursor == 3:
+                self.cam_idx = (self.cam_idx + 1) % len(CAMERA_ORDER)
         elif key == pygame.K_RETURN:
             self.reset_race()
             self.state = GameState.COUNTDOWN
@@ -805,6 +830,8 @@ class GameManager:
         if self.state == GameState.COUNTDOWN:
             self.countdown_timer += dt
             self.lights_lit = min(5, int(self.countdown_timer // 0.8) + 1)
+            if self.banner_timer > 0.0:
+                self.banner_timer -= dt
             if self.countdown_timer >= 4.65:
                 self.state = GameState.RACING
                 self.lights_out_timer = 1.0
@@ -888,19 +915,28 @@ class GameManager:
     def render_world(self):
         self.render_background()
 
+        cam = CAMERA_VIEWS[self.cam_key]
+        cam_height = cam["height"]
+        cam_z_offset = cam["z_offset"]
+        cam_depth = cam["depth"]
+        eff_fov = self.player.fov_scale * cam["fov_mult"]
+        show_player = cam["show_player"]
+
         track_len = self.track.total_length
         road_w = self.track.road_width
-        cam_z = (self.player.z - CAMERA_Z_OFFSET) % track_len
+        cam_z = (self.player.z - cam_z_offset) % track_len
         base_idx = int(cam_z // SEGMENT_LENGTH)
         seg_percent = (cam_z % SEGMENT_LENGTH) / SEGMENT_LENGTH
         base_seg = self.track.segments[base_idx]
-        cam_y = CAMERA_HEIGHT + base_seg.y_start + (base_seg.y_end - base_seg.y_start) * seg_percent + self.player.y * 0.55
+        cam_y = cam_height + base_seg.y_start + (base_seg.y_end - base_seg.y_start) * seg_percent + self.player.y * 0.55
 
         shake_x = random.randint(-5, 5) if self.shake_timer > 0 else 0
         shake_y = random.randint(-3, 3) if self.shake_timer > 0 else 0
 
         car_buckets = {}
         for car in [self.player] + self.rivals:
+            if car.is_player and not show_player:
+                continue
             rel_z = (car.z - cam_z) % track_len
             if 10.0 < rel_z < DRAW_DISTANCE * SEGMENT_LENGTH:
                 n = int((rel_z + seg_percent * SEGMENT_LENGTH) // SEGMENT_LENGTH)
@@ -917,8 +953,8 @@ class GameManager:
             if dz2 <= 5.0:
                 continue
 
-            p1 = project_point(-self.player.x * road_w, seg.y_start - cam_y, max(5.0, dz1), road_w, self.player.fov_scale)
-            p2 = project_point(-self.player.x * road_w, seg.y_end - cam_y, dz2, road_w, self.player.fov_scale)
+            p1 = project_point(-self.player.x * road_w, seg.y_start - cam_y, max(5.0, dz1), road_w, eff_fov, cam_depth)
+            p2 = project_point(-self.player.x * road_w, seg.y_end - cam_y, dz2, road_w, eff_fov, cam_depth)
             if not p1 or not p2:
                 continue
 
@@ -970,7 +1006,7 @@ class GameManager:
                 draw_prop_sprite(self.screen, prop, px, sy1, sc1)
 
             for car, rel_z in sorted(car_buckets.get(n, []), key=lambda item: item[1], reverse=True):
-                cp = project_point((car.x - self.player.x) * road_w, (seg.y_start + car.y) - cam_y, rel_z, road_w, self.player.fov_scale)
+                cp = project_point((car.x - self.player.x) * road_w, (seg.y_start + car.y) - cam_y, rel_z, road_w, eff_fov, cam_depth)
                 if not cp:
                     continue
                 _, cy, _, cscale = cp
@@ -1017,7 +1053,6 @@ class GameManager:
                 )
 
     def render_leaderboard(self):
-        """Render left-side leaderboard with interval time gaps & scores."""
         ordered = self.get_sorted_cars()
         panel_x = 16
         panel_y = 70
@@ -1047,7 +1082,6 @@ class GameManager:
             name_col = (255, 245, 140) if car.is_player else (232, 238, 248)
             panel.blit(self.font_xs.render(car.name[:7], True, name_col), (48, ry + 2))
 
-            # Time interval gap to the car immediately ahead
             if idx == 0:
                 gap_str = "LEAD"
                 gap_col = (120, 245, 145)
@@ -1101,7 +1135,6 @@ class GameManager:
         lap_elapsed = self.race_time - self.lap_start_time
         pct = self.get_race_percent(self.player)
 
-        # Top race stats bar including percentage completed
         info_w = 720
         info_bg = pygame.Surface((info_w, 40), pygame.SRCALPHA)
         info_bg.fill((10, 14, 24, 178))
@@ -1114,18 +1147,18 @@ class GameManager:
         )
         self.screen.blit(info, (28, 21))
 
-        # Slim race completion progress bar directly under top HUD bar
         prog_rect = pygame.Rect(16, 54, info_w, 6)
         pygame.draw.rect(self.screen, (28, 34, 48), prog_rect, border_radius=3)
         fill_w = int(prog_rect.w * (pct / 100.0))
         if fill_w > 0:
             pygame.draw.rect(self.screen, (55, 215, 255), (prog_rect.x, prog_rect.y, fill_w, prog_rect.h), border_radius=3)
 
-        # Left-side live Leaderboard with interval time gaps & scores
         self.render_leaderboard()
 
         agg_surf = self.font_sm.render(f"AI: {self.aggro_key}", True, (255, 195, 95))
         self.screen.blit(agg_surf, (WIDTH - agg_surf.get_width() - 24, 21))
+        cam_surf = self.font_xs.render(f"CAM: {self.cam_key} [C]", True, (150, 225, 255))
+        self.screen.blit(cam_surf, (WIDTH - cam_surf.get_width() - 24, 48))
 
         spd_col = (255, 90, 70) if self.player.boost_state == BoostState.ADRENALINE else (255, 225, 80)
         spd_surf = self.font_md.render(f"{kmh:3d} KM/H", True, spd_col)
@@ -1229,24 +1262,25 @@ class GameManager:
         self.screen.blit(overlay, (0, 0))
 
         title = self.font_lg.render("PYTHON ASPHALT SETUP", True, (255, 215, 65))
-        self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 110)))
+        self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 96)))
 
         options = [
             f"NUMBER OF CARS   :  <  {self.num_cars}  >",
             f"NUMBER OF LAPS   :  <  {self.num_laps}  >",
             f"AI AGGRESSIVENESS:  <  {self.aggro_key}  >",
+            f"CAMERA VIEW      :  <  {self.cam_key}  >",
         ]
         for idx, text in enumerate(options):
             selected = idx == self.menu_cursor
             color = (60, 225, 255) if selected else (225, 232, 245)
             prefix = "▶ " if selected else "  "
             surf = self.font_md.render(prefix + text, True, color)
-            self.screen.blit(surf, surf.get_rect(center=(WIDTH // 2, 220 + idx * 58)))
+            self.screen.blit(surf, surf.get_rect(center=(WIDTH // 2, 195 + idx * 52)))
 
         go_surf = self.font_md.render("PRESS ENTER TO START RACE", True, (255, 215, 65))
-        hint = self.font_sm.render("UP/DOWN: Select   LEFT/RIGHT: Change   ESC: Quit", True, (190, 215, 245))
-        self.screen.blit(go_surf, go_surf.get_rect(center=(WIDTH // 2, 420)))
-        self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, 466)))
+        hint = self.font_sm.render("UP/DOWN: Select   LEFT/RIGHT: Change   C: Cycle Cam   ESC: Quit", True, (190, 215, 245))
+        self.screen.blit(go_surf, go_surf.get_rect(center=(WIDTH // 2, 428)))
+        self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, 472)))
 
     def render_results(self):
         self.render_world()
@@ -1278,6 +1312,8 @@ class GameManager:
                         running = False
                     elif self.state == GameState.MENU:
                         self.handle_menu_keydown(event.key)
+                    elif self.state in (GameState.COUNTDOWN, GameState.RACING) and event.key in (pygame.K_c, pygame.K_v):
+                        self.cycle_camera()
                     elif self.state == GameState.PODIUM and event.key in (pygame.K_RETURN, pygame.K_SPACE):
                         self.state = GameState.RESULTS
 
@@ -1292,6 +1328,9 @@ class GameManager:
                 self.render_start_gantry(self.lights_lit, lights_out=False)
                 msg = self.font_md.render("GET READY...", True, (255, 230, 80))
                 self.screen.blit(msg, msg.get_rect(center=(WIDTH // 2, 212)))
+                if self.banner_timer > 0.0:
+                    cm = self.font_sm.render(self.banner_text, True, (150, 225, 255))
+                    self.screen.blit(cm, cm.get_rect(center=(WIDTH // 2, 248)))
             elif self.state == GameState.RACING:
                 self.render_world()
                 self.render_hud()
