@@ -5,5 +5,5 @@ This repo is maintained by myself.
 This repo was created for cgs projects.
 
 It contains:
-1. Car game
+1. Car Game
 2. Surfers
