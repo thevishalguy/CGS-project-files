@@ -9,7 +9,7 @@ from feedback import FeedbackSystem
 from player import HALF_DEPTH, PlayerController
 from shapes import HAZE, MINT, col, sky_texture
 from sounds import Sounds
-from spawner import FLIGHTS, TRAIN_H, TUNNEL_CEILING, WorldPooler
+from spawner import FLIGHTS, TRAIN_H, TUNNEL_CEILING, WorldPooler, duck_margin
 from ui import POWER_TIME, GameUI, use_bold_font
 
 START_SPEED, MAX_SPEED, ACCELERATION = 14.0, 32.0, 0.22
@@ -127,7 +127,7 @@ class GameManager(Entity):
         ground, self.surface = world.ground_at(player)
         stride = int(player.stride / 3.1416)
         # Duck early: the crown must be cleared before the tunnel mouth arrives.
-        ceiling = TUNNEL_CEILING if world.in_tunnel(margin=self.speed * player.pace * .7) else None
+        ceiling = TUNNEL_CEILING if world.in_tunnel(margin=duck_margin(self.speed, player.pace)) else None
         if player.tick(dt, ground, ceiling, world.landing_clear(player.lane, self.speed)):
             self._landed()
         if int(player.stride / 3.1416) != stride and player.grounded and not player.rolling and player.board_time <= 0:
@@ -135,13 +135,15 @@ class GameManager(Entity):
         for train in world.active('moving'):
             if not train.warned and train.z < 60:
                 train.warned = True
-                self.sounds.play('horn')
+                if not player.flight:
+                    self.sounds.play('horn')
         if player.flight == 'jetpack':
             self.chuff -= dt
             if self.chuff <= 0:
                 self.chuff = .17
                 self.sounds.play('chuff', self.step_pitch.uniform(.9, 1.1))
         if not player.flight:                   # airborne riders are clear of everything
+            world.end_flight()
             self._check_obstacles(step)
         if self.mode != 'play':
             return
@@ -237,7 +239,7 @@ class GameManager(Entity):
         jolt = self.shake * .5
         camera.x = self.player.x * .55 + random.uniform(-jolt, jolt)
         target = CAMERA[1] + self.player.y * .75
-        if self.world.in_tunnel(-10, margin=self.speed * self.player.pace * .7 + 10):     # the camera trails Pip by 9.6
+        if self.world.in_tunnel(-10, margin=duck_margin(self.speed, self.player.pace) + 10):     # the camera trails Pip by 9.6
             target = min(target, TUNNEL_CAMERA)
         camera.y += (target - camera.y) * min(1, 7 * dt) + random.uniform(-jolt, jolt) * .4
         self._light_scene()

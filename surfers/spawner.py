@@ -40,6 +40,11 @@ def check_aabb(a, b):
             a[4] < b[5] and a[5] > b[4])
 
 
+def duck_margin(speed, pace):
+    """How far before a tunnel mouth to start coming down: .7 s running, .35 s at full flight."""
+    return speed * max(.7, pace * .35)
+
+
 def _wheels(b, z0, z1):
     b.box((0, .62, (z0 + z1) / 2), (1.9, .22, z1 - z0), INK, 'panel', .3)
     for z in (z0 + .9, z0 + 2.1, z1 - 2.1, z1 - .9):
@@ -408,6 +413,8 @@ class WorldPooler:
     def _next_chunk(self, chunk):
         """Decide what a recycled chunk becomes: more tunnel, open yard, or a new tunnel."""
         if self.tunnel_left == 0 and self.open_left == 0:
+            if self.travelled < self.sky_end:       # a tunnel here could cut through the coin trail
+                return self._dress(chunk, False)
             self.tunnel_left, self.open_left = random.randint(*TUNNEL_CHUNKS), random.randint(*TUNNEL_GAP)
         tunnel = self.tunnel_left > 0
         if tunnel:
@@ -431,11 +438,13 @@ class WorldPooler:
 
     # --- flight -----------------------------------------------------------
     def start_flight(self, kind, speed):
+        self.sky_duck = duck_margin(speed, FLIGHT_BOOST)
         speed *= FLIGHT_BOOST
+        self.sky_gap = max(1.9, speed * .05)            # coins spread out, so they still arrive one by one
         self.sky_kind, self.sky_speed, self.sky_lane = kind, speed, 1
         self.sky_from = self.travelled
         self.sky_next = self.travelled + speed * .9
-        self.sky_end = self.travelled + speed * (FLIGHT_TIME - 1.2)
+        self.sky_end = self.travelled + speed * (FLIGHT_TIME - 2)     # leaves room for speeding up and slowing down
 
     def _fill_sky(self):
         """Lay the coin trail just inside the spawn distance, swapping lane each group."""
@@ -443,11 +452,15 @@ class WorldPooler:
             z = self.sky_next - self.travelled
             share = (self.sky_next - self.sky_from) / (self.sky_speed * FLIGHT_TIME)
             height = JET_HEIGHT if self.sky_kind == 'jetpack' else KITE_TOP + (KITE_LOW - KITE_TOP) * share
-            if self.in_tunnel(z + 7, margin=self.sky_speed * .7 + 5):
+            if self.in_tunnel(z + 3 * self.sky_gap, margin=self.sky_duck):
                 height = min(height, LOW_FLIGHT)
             self.sky_lane = random.choice([l for l in range(3) if abs(l - self.sky_lane) == 1])
-            self._coins(self.sky_lane, z, 7, height + .85)
-            self.sky_next += 7 * 1.9 + self.sky_speed * .6
+            self._coins(self.sky_lane, z, 7, height + .85, gap=self.sky_gap)
+            self.sky_next += 7 * self.sky_gap + self.sky_speed * .6
+
+    def end_flight(self):
+        """Stop laying the trail: the flight is over, perhaps early."""
+        self.sky_end = 0.0
 
     def landing_clear(self, lane, speed):
         """No obstacle front will arrive in this lane while the player drops."""
@@ -468,12 +481,12 @@ class WorldPooler:
         return None                      # pool empty: skip, never allocate mid-run
 
     # --- level generation -------------------------------------------------
-    def _coins(self, lane, z, count, height, arc_speed=None):
+    def _coins(self, lane, z, count, height, arc_speed=None, gap=1.9):
         """A line, or a parabola matching the player's own jump trajectory."""
         group = {'left': count, 'missed': False}
         half = AIR_TIME / 2 * (arc_speed or 0)
         for i in range(count):
-            offset, y = i * 1.9, height
+            offset, y = i * gap, height
             if arc_speed:
                 offset = half * .85 * (2 * i / (count - 1) - 1)
                 # y(t) = v0^2/2g - g*t^2/2, with t = distance from apex / speed
@@ -542,7 +555,8 @@ class WorldPooler:
         `pace` speeds up the scrolling only: new rows are still spaced for `speed`,
         because the player will be running again by the time they arrive.
         """
-        step = self.step = speed * pace * dt
+        self.velocity = speed * pace
+        step = self.step = self.velocity * dt
         self.travelled += step
         for chunk in self.chunks:
             chunk.z -= step
@@ -557,7 +571,7 @@ class WorldPooler:
             item.z -= step * item.speed
             if item.kind == 'coin' or item.kind in PICKUPS:
                 item.rotation_y += 180 * dt
-            if item.group and item.z < -1.5 and not item.group['missed']:
+            if item.group and item.z < -max(1.5, step * .6) and not item.group['missed']:
                 item.group['missed'] = True
                 broken += 1
             if item.z + item.length < DESPAWN_Z:
@@ -610,8 +624,9 @@ class WorldPooler:
         coins, finished, powers = 0, 0, []
         px, py = player.x, player.y + player.height / 2
         reach = max(COIN_RADIUS, self.step * .55)       # a fast flight must not skip over coins
+        pull_from = max(12, self.velocity * .35)        # and the magnet needs time to work
         for coin in self.active('coin'):
-            if player.magnet_time > 0 and coin.z < 12:
+            if player.magnet_time > 0 and coin.z < pull_from:
                 pull = 1 - math.exp(-10 * dt)
                 coin.x += (px - coin.x) * pull
                 coin.y += (py - coin.y) * pull

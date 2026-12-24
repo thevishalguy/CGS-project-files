@@ -149,8 +149,8 @@ def test_flight():
 
 def test_flight_is_faster():
     for kind in ('jetpack', 'glider'):
-        open_yard(); g.player.fly(kind); run(1); start = g.world.travelled; run(1)
-        assert abs((g.world.travelled - start) / g.speed - FLIGHT_BOOST) < .03
+        open_yard(); g.player.fly(kind); run(2); start = g.world.travelled; run(1)
+        assert abs((g.world.travelled - start) / g.speed - FLIGHT_BOOST) < .1
         while g.player.flight:
             g.tick(DT)
         assert g.player.pace == 1                          # slowed down before the drop
@@ -158,6 +158,28 @@ def test_flight_is_faster():
     while not g.player.grounded:
         g.tick(DT)
     assert g.player.pace == 1                              # and after bailing out
+    open_yard(); g.world._take('jetpack', 1, 2, 1.2); run(3); g.input('s'); run(1)
+    ahead = g.world.travelled + 120; run(3)                # no more coins are laid overhead
+    assert not [c for c in g.world.active('coin') if g.world.travelled + c.z > ahead + 60]
+
+
+def test_flight_through_tunnels():
+    """Full-speed flights that begin at all distances from a tunnel: coins in reach, camera inside."""
+    from ursina import camera
+    for speed in (START_SPEED, MAX_SPEED):
+        for margin in (10, 60, 110):
+            fresh(); g.speed = speed
+            while not g.world.in_tunnel(margin=margin):
+                g.tick(DT)
+            g.player.fly('jetpack'); g.world.start_flight('jetpack', speed); inside = 0
+            while g.player.flight:
+                ahead = [c for c in g.world.active('coin') if c.z > -.5]
+                if ahead:
+                    g.player.lane = min(ahead, key=lambda c: c.z).lane
+                g.tick(DT)
+                if g.world.in_tunnel(-9.6):
+                    inside += 1; assert camera.y < ARCH_TOP - 1, (speed, margin, camera.y)
+            assert inside and g.coins >= 60, (speed, margin, g.coins)
 
 
 def test_sky_coins_are_reachable():
@@ -171,7 +193,7 @@ def test_sky_coins_are_reachable():
                 if want != g.player.lane:
                     g.input('a' if want < g.player.lane else 'd')
             g.tick(dt)
-        assert g.coins >= 21 and 'UNSTOPPABLE' in shown() or g.coins >= 28, (kind, g.coins)
+        assert g.coins >= 90, (kind, speed, g.coins)
 
 
 def test_flight_never_lands_into_a_train():
@@ -212,7 +234,7 @@ def test_flight_ducks_into_tunnel():
         fresh(); g.speed = speed
         while not g.world.in_tunnel(margin=100):
             g.tick(DT)
-        g.player.fly('jetpack')
+        g.player.fly('jetpack'); g.player.pace = FLIGHT_BOOST
         while not g.world.in_tunnel():
             g.tick(DT)
         assert TRAIN_H < g.player.y < TUNNEL_CEILING

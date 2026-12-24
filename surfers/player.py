@@ -18,8 +18,8 @@ HALF_WIDTH, HALF_DEPTH = 0.3, 0.35
 STEP_UP = 0.6         # feet this far below a surface still count as standing on it
 BOARD_TIME, BOARD_RECHARGE = 30.0, 12.0
 FLIGHT_TIME = 16.0
-FLIGHT_BOOST = 1.6                        # flying covers ground this much faster than running
-BOOST_IN, BOOST_OUT = .25, .12            # seconds to gain or shed the boost
+FLIGHT_BOOST = 5.0                        # top flying speed, as a multiple of the running speed
+BOOST_IN, BOOST_OUT, BAIL_OUT = 1.5, .8, .12   # seconds to reach it, to slow for landing, to stop when bailing out
 CLIMB = 8.0                               # higher = snappier takeoff
 JET_HEIGHT = 8.0                          # Steam Pack: high and level
 KITE_TOP, KITE_LOW, KITE_FLAP = 6.6, 4.0, 1.5   # Parcel Kite: sinks slowly, JUMP flaps it up
@@ -238,10 +238,11 @@ class PlayerController(Entity):
         self.roll_age += dt
 
         # Back to running pace before touchdown, so landings are no harder than a jump.
-        if self.flight and self.flight_time > .5:
+        if self.flight and self.flight_time > BOOST_OUT + .2:
             self.pace = min(FLIGHT_BOOST, self.pace + (FLIGHT_BOOST - 1) / BOOST_IN * dt)
         else:
-            self.pace = max(1.0, self.pace - (FLIGHT_BOOST - 1) / BOOST_OUT * dt)
+            slowing = BOOST_OUT if self.flight else BAIL_OUT
+            self.pace = max(1.0, self.pace - (FLIGHT_BOOST - 1) / slowing * dt)
 
         landed = False
         if self.grounded and self.y > ground + STEP_UP:

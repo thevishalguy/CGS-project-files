@@ -3,8 +3,6 @@
 An original three-lane endless runner in Python + Ursina. Pip the courier has one
 parcel to deliver; the Lantern Warden and his clockwork hound disagree.
 
-
-# Requirements and to Run
     pip install ursina==8.3.0 pillow
     python main.py          (or: py main.py)
 
@@ -24,7 +22,7 @@ Controls: `A`/`D` or arrows change lane, `W`/`Up`/`Space` jump, `S`/`Down` roll 
 `Space` twice quickly calls the hoverboard, `R` restarts after a capture, `M` mutes.
 The hoverboard lasts 30 s, absorbs one crash, then takes 12 s to recharge.
 Pickups: Coin Magnet, Spring Boots, Steam Pack (jetpack, flies high and level) and Parcel
-Kite (glider, sinks slowly; jump to flap back up). The magnet and boots last 20 s. Flights last 16 s, move 1.6x faster than running and follow a coin trail;
+Kite (glider, sinks slowly; jump to flap back up). The magnet and boots last 20 s. Flights last 16 s, speed up to 5x running pace and follow a coin trail;
 roll to bail out early. Brick tunnels cut through the mesas: flights and high jumps stay low inside.
 
 The multiplier rises to 2x after 3 tricks and 3x after 8; any stumble resets it.
