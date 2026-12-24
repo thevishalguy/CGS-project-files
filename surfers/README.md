@@ -3,6 +3,8 @@
 An original three-lane endless runner in Python + Ursina. Pip the courier has one
 parcel to deliver; the Lantern Warden and his clockwork hound disagree.
 
+
+# Requirements and to Run
     pip install ursina==8.3.0 pillow
     python main.py          (or: py main.py)
 
